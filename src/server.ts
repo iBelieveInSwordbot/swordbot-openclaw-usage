@@ -10,6 +10,7 @@ import {
   subscriptionSpendByGroup,
   subscriptionSeriesPoints,
 } from './subscriptions';
+import { startFalPoller } from './providers/fal-poller';
 
 async function main() {
   const cfg = loadConfig();
@@ -32,6 +33,22 @@ async function main() {
     } catch (e) { /* swallow */ }
   }, cfg.scanIntervalMs);
   watchTrajectories(db, cfg.openclawRoot, (r) => { lastScanSummary = r; });
+
+  // ==============================================================
+  // FAL poller (external provider — not from trajectory logs)
+  // ==============================================================
+  let falPoller: ReturnType<typeof startFalPoller> | null = null;
+  if (cfg.falAdminKey) {
+    console.log(`[fal-poller] starting: backfill from ${cfg.falBackfillStart}, interval ${cfg.falPollIntervalMs}ms`);
+    falPoller = startFalPoller(db, {
+      adminKey: cfg.falAdminKey,
+      backfillStart: cfg.falBackfillStart,
+      intervalMs: cfg.falPollIntervalMs,
+      rollingDays: 3,
+    });
+  } else {
+    console.log('[fal-poller] FAL_ADMIN_KEY not set — skipping fal usage ingestion');
+  }
 
   // ==============================================================
   // API
@@ -59,6 +76,9 @@ async function main() {
     installDateMs,
     installDateIso: new Date(installDateMs).toISOString(),
     lastScan: lastScanSummary,
+    fal: falPoller
+      ? { enabled: true, lastPoll: falPoller.getLastSummary() }
+      : { enabled: false },
     now: new Date().toISOString(),
   }));
 
@@ -172,15 +192,26 @@ async function main() {
     return { window, sinceMs, endMs, bucket: q.bucket ?? 'hour', groupBy: groupBy ?? null, points: rows };
   });
 
-  /** Live tail — most recent model calls. */
+  /** Live tail — most recent model calls.
+   *
+   * FAL usage is ingested as daily-bucket rows (ts_ms = midnight UTC of the
+   * day), so a naive ORDER BY ts_ms DESC LIMIT 30 pushes fal below today's
+   * per-request anthropic/openai chatter. To keep fal visible without
+   * distorting timestamps, we always include the last few fal rows on top
+   * of the standard tail. Callers can suppress via `?includeFal=0`. */
   app.get('/api/recent', async (req) => {
-    const q = req.query as { limit?: string; agent?: string };
-    const limit = Math.min(200, Math.max(1, parseInt(q.limit ?? '30', 10)));
+    const q = req.query as { limit?: string; agent?: string; sinceMs?: string; sinceDays?: string; includeFal?: string };
+    const limit = Math.min(10000, Math.max(1, parseInt(q.limit ?? '30', 10)));
+    const includeFal = q.includeFal !== '0';
     const filters: string[] = [];
     const params: any[] = [];
     if (q.agent) { filters.push('agent = ?'); params.push(q.agent); }
+    let sinceMs: number | null = null;
+    if (q.sinceMs) sinceMs = parseInt(q.sinceMs, 10);
+    else if (q.sinceDays) sinceMs = Date.now() - parseInt(q.sinceDays, 10) * 86400_000;
+    if (sinceMs && Number.isFinite(sinceMs)) { filters.push('ts_ms >= ?'); params.push(sinceMs); }
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-    const rows = db.prepare(`
+    const mainRows = db.prepare(`
       SELECT id, agent, provider, model, chat_id, channel, ts_ms,
              input_tokens, output_tokens, cache_read, cache_write,
              cost_total_usd, cost_source, stop_reason, session_id
@@ -189,6 +220,27 @@ async function main() {
       ORDER BY ts_ms DESC
       LIMIT ?
     `).all(...params, limit) as any[];
+
+    let rows = mainRows;
+    if (includeFal) {
+      // Grab the most recent fal rows (last 7 days) so users can see spend
+      // per endpoint even when today's LLM chatter dominates the tail.
+      // De-dup by id in case they're already in mainRows.
+      const falRows = db.prepare(`
+        SELECT id, agent, provider, model, chat_id, channel, ts_ms,
+               input_tokens, output_tokens, cache_read, cache_write,
+               cost_total_usd, cost_source, stop_reason, session_id
+        FROM model_calls
+        WHERE provider = 'fal' AND ts_ms >= ?
+        ORDER BY ts_ms DESC, cost_total_usd DESC
+        LIMIT 20
+      `).all(Date.now() - 7 * 86400_000) as any[];
+      const seen = new Set(mainRows.map((r) => r.id));
+      const extras = falRows.filter((r) => !seen.has(r.id));
+      if (extras.length > 0) {
+        rows = [...mainRows, ...extras].sort((a, b) => b.ts_ms - a.ts_ms);
+      }
+    }
     return { rows };
   });
 

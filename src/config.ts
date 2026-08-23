@@ -15,6 +15,9 @@ export interface Config {
   scanIntervalMs: number;
   useLocalPricing: boolean;
   slackWebhookUrl: string | null;
+  falAdminKey: string | null;
+  falPollIntervalMs: number;
+  falBackfillStart: string;
 }
 
 export function loadConfig(): Config {
@@ -25,5 +28,8 @@ export function loadConfig(): Config {
     scanIntervalMs: parseInt(process.env.SCAN_INTERVAL_MS || '30000', 10),
     useLocalPricing: (process.env.USE_LOCAL_PRICING ?? 'true').toLowerCase() !== 'false',
     slackWebhookUrl: process.env.SLACK_WEBHOOK_URL || null,
+    falAdminKey: process.env.FAL_ADMIN_KEY || null,
+    falPollIntervalMs: parseInt(process.env.FAL_POLL_INTERVAL_MS || '900000', 10), // 15 min
+    falBackfillStart: process.env.FAL_BACKFILL_START || '2026-07-01',
   };
 }

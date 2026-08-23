@@ -608,7 +608,7 @@ main {
 .tbl-row .ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Roboto Mono', monospace; }
 
 /* --- Live tail --- */
-.live-tail { padding: 0 20px 20px; display: flex; flex-direction: column; gap: 4px; max-height: 640px; overflow-y: auto; }
+.live-tail { padding: 0 20px 20px; display: flex; flex-direction: column; gap: 4px; max-height: calc(100vh - 200px); overflow-y: auto; }
 .live-row {
   display: grid;
   grid-template-columns: 130px 100px minmax(140px, 1.6fr) 100px minmax(80px, 1fr) 90px 80px;
@@ -711,4 +711,24 @@ main {
   .appbar-title .subtitle { display: none; }  /* save more vertical space */
   .kpi-hero-side { grid-template-columns: 1fr 1fr; gap: 8px; }
   .kpi-hero-primary .kpi-value { font-size: 28px; }
+}
+
+/* ---- fal daily-aggregate live tail rows ---- */
+.live-row-daily {
+  background: rgba(255, 61, 139, 0.04);
+  border-left: 2px solid rgba(255, 61, 139, 0.5);
+}
+.live-row-daily:hover { background: rgba(255, 61, 139, 0.08); }
+.live-day-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: rgba(255, 61, 139, 0.15);
+  color: #ff3d8b;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  vertical-align: 1px;
 }

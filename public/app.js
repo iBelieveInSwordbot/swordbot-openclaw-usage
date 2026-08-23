@@ -23,6 +23,11 @@ const fmtTimeShort = (ms) => {
   if (sameDay) return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
+// Date-only formatter for daily-aggregate rows (e.g. fal usage buckets).
+const fmtDateShort = (ms) => {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
 const fmtRelTime = (ms) => {
   const dt = Date.now() - ms;
   if (dt < 0) return 'just now';
@@ -39,6 +44,7 @@ const PROVIDER_COLORS = {
   google:    '#4285F4',
   ollama:    '#8B5CF6',
   openclaw:  '#EAB308',
+  fal:       '#FF3D8B',
   unknown:   '#6B7280',
 };
 const AGENT_COLORS = ['#D97757', '#10A37F', '#4285F4', '#8B5CF6', '#EAB308', '#EC4899', '#22D3EE', '#F97316'];
@@ -140,7 +146,7 @@ async function refreshAll() {
 
 async function refreshLive() {
   try {
-    const r = await j('/api/recent?limit=40');
+    const r = await j('/api/recent?limit=5000&sinceDays=7');
     renderLive(r.rows);
   } catch {}
 }
@@ -230,17 +236,28 @@ function renderChannels() { renderTable('channels-table', state.channels, 'Chann
 function renderLive(rows) {
   const el = document.getElementById('live-tail');
   if (!rows.length) { el.innerHTML = `<div class="empty">No calls logged yet.</div>`; return; }
-  el.innerHTML = rows.map((r) => `
-    <div class="live-row">
-      <div class="live-time">${fmtTimeShort(r.ts_ms)} <span class="dim">· ${fmtRelTime(r.ts_ms)}</span></div>
+  el.innerHTML = rows.map((r) => {
+    // FAL rows are daily aggregates, not per-request. Their session_id
+    // is "fal-usage:<bucket-iso>", and input_tokens is always 0 (fal
+    // doesn't expose per-request token breakdowns). Render them with a
+    // date-only timestamp + "day" badge so users don't think they're
+    // live per-call events.
+    const isFalDaily = r.provider === 'fal' && String(r.session_id || '').startsWith('fal-usage:');
+    const timeCell = isFalDaily
+      ? `${fmtDateShort(r.ts_ms)} <span class="live-day-badge" title="Daily aggregate from fal usage API">day</span>`
+      : `${fmtTimeShort(r.ts_ms)} <span class="dim">· ${fmtRelTime(r.ts_ms)}</span>`;
+    return `
+    <div class="live-row${isFalDaily ? ' live-row-daily' : ''}">
+      <div class="live-time">${timeCell}</div>
       <div class="live-provider" style="background:${providerColor(r.provider)}22;color:${providerColor(r.provider)}">${escapeHtml(r.provider)}</div>
       <div class="live-model">${escapeHtml(r.model)}</div>
       <div class="live-agent">${escapeHtml(r.agent)}</div>
       <div class="live-channel dim">${escapeHtml(r.channel || r.chat_id || '')}</div>
-      <div class="live-tokens dim">${fmtNumShort(r.input_tokens)}→${fmtNumShort(r.output_tokens)}</div>
+      <div class="live-tokens dim">${isFalDaily ? '—' : `${fmtNumShort(r.input_tokens)}→${fmtNumShort(r.output_tokens)}`}</div>
       <div class="live-cost">${r.cost_total_usd < 0.01 ? fmtUsdMicro(r.cost_total_usd) : fmtUsd(r.cost_total_usd)}</div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 // ==================================================================
