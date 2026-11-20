@@ -19,6 +19,7 @@ import {
   upsertChannelLabel,
   resolveChannelLabel,
 } from '../db';
+import { scanAgentStores } from './sqlite-scanner';
 import { lookupPrice, estimateCost, lookupImagePrice } from '../pricing';
 
 export interface ScanResult {
@@ -119,7 +120,7 @@ function extractImageGenerationsFromRecord(
 }
 
 /** Parse a trajectory record and extract any assistant messages with usage. */
-function extractCallsFromRecord(
+export function extractCallsFromRecord(
   rec: any,
   ctx: { agent: string; sessionId: string; filePath: string },
 ): { calls: ModelCall[]; channelLabel?: { chatId: string; label: string } } {
@@ -396,6 +397,11 @@ export async function scanAll(db: Database.Database, openclawRoot: string): Prom
       errors++;
     }
   }
+  // Post-2026-11-13 OpenClaw: transcripts live in per-agent SQLite stores.
+  const s = await scanAgentStores(db, openclawRoot);
+  filesScanned += s.stores;
+  callsInserted += s.inserted;
+  errors += s.errors;
   return { filesScanned, newBytes, callsInserted, errors, durationMs: Date.now() - started };
 }
 
